@@ -1862,6 +1862,17 @@
   paintSync();
   syncNow();
 
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    // 新しい版が入ったら自動で読み込み直す（初回インストール時と、編集画面を開いているときは除く）
+    if (navigator.serviceWorker.controller) {
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloaded) return;
+        if (!modal.hidden) { toast('新しい版があります。編集を閉じたあとに再読み込みしてください'); return; }
+        reloaded = true; location.reload();
+      });
+    }
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
