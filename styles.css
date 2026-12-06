@@ -504,8 +504,16 @@ body.modal-open { overflow: hidden; }
   .link-row { grid-template-columns: 1fr auto; }
   .link-row .l-label { grid-column: 1; }
   .link-row .icon-btn { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
-  .modal-backdrop { padding: 0; align-items: stretch; }
-  .modal { border-radius: 0; max-width: none; min-height: 100%; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
+  /* 編集画面は全画面。内容が長くても背景が途切れないよう、高さは「最低でも画面いっぱい」 */
+  .modal-backdrop { padding: 0; display: block; overscroll-behavior: contain; }
+  .modal { border-radius: 0; border: 0; max-width: none; min-height: 100%; padding: 18px 16px 0; padding-top: max(18px, env(safe-area-inset-top)); }
+  /* ボタンは画面下に固定表示（スクロールしなくても押せる。iPhoneのホームバーの上に出す） */
+  .modal-foot {
+    position: sticky; bottom: 0; z-index: 2; margin: 20px -16px 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    background: var(--bg2); border-top: 1px solid var(--line); flex-wrap: wrap;
+  }
+  .modal-foot .btn { min-height: 44px; }
+  .modal-foot .btn.primary { min-width: 96px; }
   .row2 { grid-template-columns: 1fr; gap: 0; }
   .btn.sm { padding: 5px 8px; }
 }
