@@ -1,6 +1,6 @@
-// オフラインでも起動できるように、アプリ本体をキャッシュする。
+﻿// オフラインでも起動できるように、アプリ本体をキャッシュする。
 // 更新時は CACHE の番号を上げる。
-const CACHE = 'fgnotes-v18';
+const CACHE = 'fgnotes-v19';
 const ASSETS = ['./', 'index.html', 'styles.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

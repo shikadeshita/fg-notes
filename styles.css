@@ -84,7 +84,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .crumb { font-size: 13px; color: var(--muted); text-decoration: none; }
 .crumb:hover { color: var(--text); }
 .actions { display: flex; gap: 8px; flex: none; }
-.content { padding: 22px 28px 60px; max-width: 1100px; }
+.content { padding: 22px 28px 60px; max-width: 2200px; }
+.content > .searchbar:not(.small) { max-width: 820px; }
 
 .searchbar { position: relative; margin-bottom: 18px; }
 .searchbar .s-icon { position: absolute; left: 13px; top: 50%; transform: translateY(-52%); color: var(--muted); font-size: 18px; pointer-events: none; }
@@ -519,3 +520,10 @@ body.modal-open { overflow: hidden; }
 .pick-src small { color: var(--muted); line-height: 1.6; }
 .pick-foot { flex-wrap: wrap; }
 .sync-err { color: var(--danger); word-break: break-word; }
+
+/* 広い画面: メモを2列に並べる（カードの高さはそれぞれ） */
+@media (min-width: 1400px) {
+  .entries { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); align-items: start; }
+  .entries > .empty { grid-column: 1 / -1; }
+  .char-memo { max-width: 1100px; }
+}
