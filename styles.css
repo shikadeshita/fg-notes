@@ -570,3 +570,6 @@ body.modal-open { overflow: hidden; }
 .bm-steps { padding-left: 20px; line-height: 1.8; }
 .bm-steps li { margin-bottom: 6px; }
 .bm-let { margin-top: 6px; display: inline-flex; cursor: grab; border-color: var(--combo); color: var(--combo); }
+.bm-scope { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.bm-src { display: flex; flex-direction: column; gap: 4px; }
+.bm-src-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 4px 6px; border-radius: 6px; background: var(--panel2); font-size: 13px; }

@@ -297,7 +297,9 @@
           .map(x => ({ route: '', damage: '', meter: '', note: '', ...x, id: x.id || uid() }))
       })),
       // 対戦の戦績（バックルの対戦履歴から取り込み）
-      battles: (Array.isArray(d.battles) ? d.battles : []).filter(b => b && b.key && b.gameId)
+      battles: (Array.isArray(d.battles) ? d.battles : []).filter(b => b && b.key && b.gameId),
+      // Act・モード・使用キャラごとの集計（バックルのPLAY「キャラクター別対戦数」から取り込み）
+      actStats: (Array.isArray(d.actStats) ? d.actStats : []).filter(s => s && s.key && s.gameId && Array.isArray(s.rows))
     };
   }
 
@@ -561,7 +563,7 @@
       ${c.tags && c.tags.length ? `<span class="ctags">${c.tags.map(t => `<span>${esc(t)}</span>`).join('')}</span>` : ''}
       <span class="counts">${Object.entries(TYPES).map(([k, v]) =>
         `<span class="c-${k}">${v} ${es.filter(e => e.type === k).length}</span>`).join('')}</span>
-      ${(() => { const g = gameById(c.gameId); const s = g ? wl(battlesVs(g, c)) : { n: 0 };
+      ${(() => { const g = gameById(c.gameId); const s = g ? statVs(g, c) : { n: 0 };
         return s.n ? `<span class="card-wl" title="戦績"><b class="${rateClass(s)}">${s.rate}%</b> ${s.w}勝${s.l}敗</span>` : ''; })()}</span></a>`;
   }
 
@@ -591,7 +593,7 @@
       list = `<div class="char-grid">${shown.map(charCard).join('')}${addCard}</div>`;
     } else if (sort === 'winrate') {
       // 勝率の低い順（苦手な相手が先頭）。戦績のないキャラは最後に名前順
-      const st = new Map(shown.map(c => [c.id, wl(battlesVs(g, c))]));
+      const st = new Map(shown.map(c => [c.id, statVs(g, c)]));
       const sorted = [...shown].sort((a, b) => {
         const x = st.get(a.id), y = st.get(b.id);
         if (!x.n !== !y.n) return x.n ? -1 : 1;
@@ -618,6 +620,10 @@
 
     body.innerHTML = `<div class="list-head">
         <h2 class="section">キャラクター <span class="muted">${shown.length === chars.length ? chars.length : `${shown.length} / ${chars.length}`}</span></h2>
+        ${(() => { const opts = scopeOptions(g); const cur = scopeOf(g);
+          return battlesOfGame(g.id).length || summariesOf(g.id).length ? `<label class="sort">戦績
+          <select id="scopeSel">${opts.map(o => `<option value="${esc(o)}" ${o === cur ? 'selected' : ''}>${esc(scopeLabel(o))}</option>`).join('')}</select>
+        </label>` : ''; })()}
         <label class="sort">並び順
           <select id="charSort">
             <option value="name" ${sort === 'name' ? 'selected' : ''}>名前順</option>
@@ -645,6 +651,11 @@
     });
     $('#charSort').addEventListener('change', e => {
       ui.charSort = { ...(ui.charSort || {}), [g.id]: e.target.value };
+      saveUi(); renderGameBody(g);
+    });
+    const scopeSel = $('#scopeSel');
+    if (scopeSel) scopeSel.addEventListener('change', e => {
+      ui.battleScope = { ...(ui.battleScope || {}), [g.id]: e.target.value };
       saveUi(); renderGameBody(g);
     });
   }
@@ -1066,6 +1077,7 @@
     state.characters = state.characters.filter(c => c.gameId !== g.id);
     state.entries = state.entries.filter(e => !ids.has(e.charId));
     state.battles = state.battles.filter(b => b.gameId !== g.id);
+    state.actStats = state.actStats.filter(s => s.gameId !== g.id);
     if (ui.lastGame === g.id) { ui.lastGame = null; saveUi(); }
     save(); location.hash = ''; render(); toast('削除しました');
   }
@@ -1672,6 +1684,82 @@
     const w = list.filter(b => b.win).length, n = list.length;
     return { w, l: n - w, n, rate: n ? Math.round((w / n) * 100) : 0 };
   }
+  const wlOf = (w, n) => ({ w, l: n - w, n, rate: n ? Math.round((w / n) * 100) : 0 });
+
+  // PLAY「キャラクター別対戦数」は英語表記なので、対戦履歴と同じ日本語名にそろえる
+  const SF6_JA = {
+    'RYU': 'リュウ', 'KEN': 'ケン', 'CHUN-LI': '春麗', 'GUILE': 'ガイル', 'ZANGIEF': 'ザンギエフ', 'DHALSIM': 'ダルシム',
+    'E.HONDA': 'エドモンド本田', 'BLANKA': 'ブランカ', 'CAMMY': 'キャミィ', 'DEE JAY': 'ディージェイ', 'JURI': 'ジュリ',
+    'KIMBERLY': 'キンバリー', 'JAMIE': 'ジェイミー', 'LUKE': 'ルーク', 'MANON': 'マノン', 'MARISA': 'マリーザ', 'JP': 'JP',
+    'LILY': 'リリー', 'RASHID': 'ラシード', 'A.K.I.': 'A.K.I.', 'ED': 'エド', 'GOUKI': '豪鬼', 'AKUMA': '豪鬼', 'VEGA': 'ベガ',
+    'M.BISON': 'ベガ', 'TERRY': 'テリー', 'MAI': '舞', 'ELENA': 'エレナ', 'SAGAT': 'サガット', 'C.VIPER': 'C.ヴァイパー',
+    'ALEX': 'アレックス', 'INGRID': 'イングリッド'
+  };
+  const jaName = s => SF6_JA[String(s || '').trim().toUpperCase()] || String(s || '').trim();
+
+  // ---- 集計範囲（直近の対戦 / 全Act合計 / Act別） ----
+  const summariesOf = gid => state.actStats.filter(s => s.gameId === gid);
+  const actOrder = a => (a === '累計' ? -1 : parseInt(String(a).replace(/\D/g, ''), 10) || 0);
+  const actsOf = gid => [...new Set(summariesOf(gid).map(s => s.act).filter(a => a !== '累計'))].sort((a, b) => actOrder(b) - actOrder(a));
+  function scopeOf(g) {
+    const s = (ui.battleScope || {})[g.id];
+    const has = summariesOf(g.id).length;
+    if (s === 'recent' || (s && s.startsWith('act:') && actsOf(g.id).includes(s.slice(4))) || (s === 'all' && has)) return s;
+    return has ? 'all' : 'recent';
+  }
+  const scopeLabel = s => (s === 'recent' ? '直近の対戦' : s === 'all' ? '全Act合計' : s.slice(4));
+  function scopeOptions(g) {
+    const opts = [];
+    if (summariesOf(g.id).length) opts.push('all', ...actsOf(g.id).map(a => 'act:' + a));
+    if (battlesOfGame(g.id).length || !opts.length) opts.push('recent');
+    return opts;
+  }
+  // 範囲に入る集計を選ぶ。同じAct・同じ使用キャラで「すべて」と個別モードが両方あれば「すべて」だけ使う（二重に数えない）
+  function pickSummaries(g, scope) {
+    let list = summariesOf(g.id);
+    if (scope === 'all') list = list.some(s => s.act === '累計') ? list.filter(s => s.act === '累計') : list;
+    else if (scope.startsWith('act:')) list = list.filter(s => s.act === scope.slice(4));
+    else return [];
+    const groups = new Map();
+    list.forEach(s => { const k = s.act + '|' + s.myChar; (groups.get(k) || groups.set(k, []).get(k)).push(s); });
+    return [...groups.values()].flatMap(gr => (gr.some(s => s.mode === 'すべて') ? gr.filter(s => s.mode === 'すべて') : gr));
+  }
+  // キャラ c に対する戦績（範囲に応じて）
+  function statVs(g, c, scope = scopeOf(g)) {
+    if (scope === 'recent') return wl(battlesVs(g, c));
+    let w = 0, n = 0;
+    pickSummaries(g, scope).forEach(s => s.rows.forEach(r => { if (battleCharId(g, r.oppChar) === c.id) { w += r.w; n += r.n; } }));
+    return wlOf(w, n);
+  }
+  function statTotal(g, scope = scopeOf(g)) {
+    if (scope === 'recent') return wl(battlesOfGame(g.id));
+    let w = 0, n = 0;
+    pickSummaries(g, scope).forEach(s => { w += s.total.w; n += s.total.n; });
+    return wlOf(w, n);
+  }
+  function importSummary(x) {
+    const g = battleGame();
+    if (!g || !x || typeof x !== 'object' || !Array.isArray(x.rows)) return { added: 0, dup: 0 };
+    const clip = (v, n) => String(v == null ? '' : v).slice(0, n);
+    const act = clip(x.act, 20), mode = clip(x.mode, 20), myChar = jaName(clip(x.myChar, 40));
+    if (!act) return { added: 0, dup: 0 };
+    let total = null;
+    const rows = [];
+    x.rows.slice(0, 100).forEach(r => {
+      const name = clip(r && r.name, 40), n = Math.max(0, Math.min(100000, parseInt(r && r.n, 10) || 0));
+      const rate = Math.max(0, Math.min(100, parseFloat(r && r.rate) || 0));
+      const row = { n, w: Math.round((n * rate) / 100), rate };
+      if (/^ALL$/i.test(name)) total = row;
+      else if (n && name && !/^RANDOM$/i.test(name)) rows.push({ oppChar: jaName(name), ...row });
+    });
+    if (!total) total = { n: rows.reduce((a, r) => a + r.n, 0), w: rows.reduce((a, r) => a + r.w, 0) };
+    const key = [g.id, act, mode, myChar].join('|');
+    const replaced = state.actStats.some(s => s.key === key);
+    state.actStats = state.actStats.filter(s => s.key !== key);
+    state.actStats.push({ key, gameId: g.id, act, mode, myChar, total: { n: total.n, w: total.w }, rows, importedAt: Date.now() });
+    save();
+    return { added: 1, dup: 0, replaced, g, act };
+  }
   const rateClass = s => (s.n < 3 ? 'r-few' : s.rate >= 60 ? 'r-good' : s.rate <= 40 ? 'r-bad' : 'r-even');
   const byNewest = (a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
 
@@ -1680,19 +1768,27 @@
     const APP=%APP%, ORIGIN=new URL(APP).origin;
     const q=(r,s)=>r.querySelector('[class*="'+s+'"]'), txt=e=>e?e.textContent.trim():'';
     const say=m=>{let d=document.getElementById('fgn-msg');if(!d){d=document.createElement('div');d.id='fgn-msg';d.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;background:#14161d;color:#fff;border:2px solid #3dc9e8;border-radius:10px;padding:12px 18px;font:bold 15px sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';document.body.appendChild(d);}d.textContent=m;clearTimeout(d._t);d._t=setTimeout(()=>d.remove(),6000);};
-    if(location.origin!=='${BUCKLER_ORIGIN}'||!/\\/battlelog/.test(location.pathname)){say('バックルズブートキャンプの「対戦履歴」のページで押してください');return;}
+    const send=(payload,label,done)=>{const w=window.open(APP+'#/import','fgnotes');if(!w){say('ポップアップがブロックされました。このサイトのポップアップを許可してください');return;}say(label+'を送信中…');let n=0;const t=setInterval(()=>{if(++n>60){clearInterval(t);say('FG Notesから応答がありません。もう一度押してください');return;}try{w.postMessage(payload,ORIGIN);}catch(e){}},250);const h=e=>{if(e.origin!==ORIGIN||!e.data||e.data.type!=='fgnotes-ack')return;clearInterval(t);removeEventListener('message',h);say('FG Notes：'+done(e.data));};addEventListener('message',h);};
+    if(location.origin!=='${BUCKLER_ORIGIN}'){say('バックルズブートキャンプのページで押してください');return;}
+    if(/\\/play/.test(location.pathname)){
+      const art=document.querySelector('article[class*="winning_rate_winning_rate"]');
+      if(!art){say('PLAYの「キャラクター別対戦数」タブを開いてから押してください');return;}
+      const sel=re=>{const s=[...document.querySelectorAll('select')].find(x=>[...x.options].some(o=>re.test(o.text)));return s?s.options[s.selectedIndex].text:'';};
+      const act=sel(/^Act:|累計/).replace(/^Act:\\s*/,'Act'),mode=sel(/^モード:/).replace(/^モード:\\s*/,'');
+      const rows=[...art.querySelectorAll('ul > li')].filter(li=>q(li,'winning_rate_rate')).map(li=>({name:txt(li.querySelector('p[class*="winning_rate_name"]')),n:parseInt(txt(q(li,'winning_rate_rate')),10)||0,rate:parseFloat(txt(li.querySelector('[class*="winning_rate_number"] span')))||0}));
+      const myChar=txt(q(art,'winning_rate_select_character'));
+      if(!act||!rows.length){say('このページに読み取れる集計がありませんでした');return;}
+      send({type:'fgnotes-summary',v:1,summary:{act,mode,myChar,rows}},act+'（'+mode+'・'+myChar+'）の集計',d=>act+'の集計を'+(d.replaced?'更新':'追加')+'しました');
+      return;
+    }
+    if(!/\\/battlelog/.test(location.pathname)){say('「対戦履歴」か、PLAYの「キャラクター別対戦数」のページで押してください');return;}
     const nameEl=[...document.querySelectorAll('span[class*="status_name"]')].find(e=>!e.children.length), me=txt(nameEl);
     const MODES=['すべて','ランクマッチ','カジュアルマッチ','ルームマッチ','バトルハブマッチ'];
     const mode=[...document.querySelectorAll('[class*="battlelog_nav_active"]')].map(txt).find(t=>MODES.includes(t))||'';
     const side=(row,n)=>{const box=q(row,'battle_data_player'+n),nm=row.querySelector('[class*="battle_data_name_p'+n+'"] [class*="battle_data_name__"]'),img=box&&box.querySelector('[class*="battle_data_character"] img[alt]');return{name:txt(nm),char:img?img.getAttribute('alt').trim():'',mr:txt(box&&q(box,'battle_data_lp')),win:!!(box&&/battle_data_win/.test(box.className))};};
     const battles=[...document.querySelectorAll('[class*="battle_data_inner_log"]')].map(row=>{const a=side(row,1),b=side(row,2);const m1=a.name===me&&b.name!==me,m2=b.name===me&&a.name!==me;if(!me||!(m1||m2))return null;const s=m1?a:b,o=m1?b:a;return{at:txt(q(row,'battle_data_date')),win:s.win,myChar:s.char,myMr:s.mr,oppChar:o.char,oppMr:o.mr,mode};}).filter(x=>x&&x.at&&x.oppChar);
     if(!battles.length){say('このページに読み取れる対戦がありませんでした');return;}
-    const w=window.open(APP+'#/import','fgnotes');
-    if(!w){say('ポップアップがブロックされました。このサイトのポップアップを許可してください');return;}
-    say(battles.length+'件を送信中…');
-    let n=0;const t=setInterval(()=>{if(++n>60){clearInterval(t);say('FG Notesから応答がありません。もう一度押してください');return;}try{w.postMessage({type:'fgnotes-battles',v:1,battles},ORIGIN);}catch(e){}},250);
-    const h=e=>{if(e.origin!==ORIGIN||!e.data||e.data.type!=='fgnotes-ack')return;clearInterval(t);removeEventListener('message',h);say('FG Notes：'+e.data.added+'件を追加（'+e.data.dup+'件は取り込み済み）');};
-    addEventListener('message',h);
+    send({type:'fgnotes-battles',v:1,battles},battles.length+'件',d=>d.added+'件を追加（'+d.dup+'件は取り込み済み）');
   })()`;
   const bookmarkletHref = () => 'javascript:' + encodeURIComponent(
     BOOKMARKLET_SRC.replace('%APP%', JSON.stringify(location.origin + location.pathname)).replace(/\n\s*/g, ''));
@@ -1724,51 +1820,78 @@
     if (added) save();
     return { added, dup, g };
   }
+  // 対戦履歴・集計のどちらにも出てくる名前のうち、キャラが見つからないもの
+  const unknownNames = g => [...new Set([...battlesOfGame(g.id).map(b => b.oppChar), ...summariesOf(g.id).flatMap(s => s.rows.map(r => r.oppChar))])]
+    .filter(n => !battleCharId(g, n));
   addEventListener('message', e => {
-    if (e.origin !== BUCKLER_ORIGIN || !e.data || e.data.type !== 'fgnotes-battles' || !Array.isArray(e.data.battles)) return;
-    const r = importBattles(e.data.battles);
-    try { e.source.postMessage({ type: 'fgnotes-ack', added: r.added, dup: r.dup }, e.origin); } catch (err) { /* noop */ }
-    toast(`戦績を${r.added}件取り込みました${r.dup ? `（${r.dup}件は取り込み済み）` : ''}`);
-    const unknown = r.g ? [...new Set(battlesOfGame(r.g.id).map(b => b.oppChar))].filter(n => !battleCharId(r.g, n)) : [];
+    if (e.origin !== BUCKLER_ORIGIN || !e.data) return;
+    let r;
+    if (e.data.type === 'fgnotes-battles' && Array.isArray(e.data.battles)) {
+      r = importBattles(e.data.battles);
+      toast(`戦績を${r.added}件取り込みました${r.dup ? `（${r.dup}件は取り込み済み）` : ''}`);
+    } else if (e.data.type === 'fgnotes-summary' && e.data.summary) {
+      r = importSummary(e.data.summary);
+      if (r.g) { ui.battleScope = { ...(ui.battleScope || {}), [r.g.id]: 'act:' + r.act }; if (r.act === '累計') ui.battleScope[r.g.id] = 'all'; saveUi(); }
+      toast(r.added ? `${r.act}の集計を${r.replaced ? '更新しました' : '取り込みました'}` : '集計を読み取れませんでした');
+    } else return;
+    try { e.source.postMessage({ type: 'fgnotes-ack', added: r.added, dup: r.dup, replaced: !!r.replaced }, e.origin); } catch (err) { /* noop */ }
+    const unknown = r.g ? unknownNames(r.g) : [];
     if (r.g && modal.hidden && (unknown.length || route().view !== 'g')) { go('#/g/' + r.g.id); if (unknown.length) openBattleManager(r.g); }
     else render();
   });
 
   // 戦績の管理画面（ゲームごと）
   function openBattleManager(g) {
+    const scope = scopeOf(g);
     const list = battlesOfGame(g.id).sort(byNewest);
-    const total = wl(list);
-    const names = [...new Set(list.map(b => b.oppChar))];
-    const unknown = names.filter(n => !battleCharId(g, n));
+    const sums = summariesOf(g.id).sort((a, b) => actOrder(b.act) - actOrder(a.act) || a.mode.localeCompare(b.mode, 'ja'));
+    const total = statTotal(g, scope);
+    const unknown = unknownNames(g);
     const chars = charsOf(g.id);
-    const rows = chars.map(c => ({ c, s: wl(battlesVs(g, c)) })).filter(x => x.s.n).sort((a, b) => a.s.rate - b.s.rate || b.s.n - a.s.n);
-    const mine = [...new Set(list.map(b => b.myChar))];
+    const rows = chars.map(c => ({ c, s: statVs(g, c, scope) })).filter(x => x.s.n).sort((a, b) => a.s.rate - b.s.rate || b.s.n - a.s.n);
+    const mine = scope === 'recent' ? [...new Set(list.map(b => b.myChar))] : [...new Set(pickSummaries(g, scope).map(s => s.myChar))];
+    const countOf = n => list.filter(b => b.oppChar === n).length + summariesOf(g.id).reduce((a, s) => a + s.rows.filter(r => r.oppChar === n).reduce((x, r) => x + r.n, 0), 0);
+    const empty = !list.length && !sums.length;
     openModal(`<div class="editor battle-mgr">
       <h2>戦績 <span class="muted">${esc(g.name)}</span></h2>
-      ${list.length ? `<p class="bm-total"><b>${total.n}</b>戦 <b class="r-good">${total.w}</b>勝 <b class="r-bad">${total.l}</b>敗　勝率 <b>${total.rate}%</b>
-        <small class="muted">${esc(list[list.length - 1].at)} 〜 ${esc(list[0].at)}${mine.length ? `　使用：${esc(mine.join('・'))}` : ''}</small></p>` : '<p class="muted">まだ戦績がありません。下の手順で取り込めます。</p>'}
-      ${unknown.length ? `<div class="bm-unknown"><b>キャラが見つからない名前があります</b>
-        <p class="hint">対戦履歴の名前と、このアプリのキャラ名が違う場合は、どのキャラか選んでください。</p>
-        ${unknown.map(n => `<label class="bm-map"><span>${esc(n)} <small class="muted">${list.filter(b => b.oppChar === n).length}戦</small></span>
+      ${empty ? '<p class="muted">まだ戦績がありません。下の手順で取り込めます。</p>' : `
+      <label class="bm-scope">集計範囲
+        <select id="bmScope">${scopeOptions(g).map(o => `<option value="${esc(o)}" ${o === scope ? 'selected' : ''}>${esc(scopeLabel(o))}</option>`).join('')}</select></label>
+      <p class="bm-total"><b>${total.n}</b>戦 <b class="r-good">${total.w}</b>勝 <b class="r-bad">${total.l}</b>敗　勝率 <b>${total.rate}%</b>
+        <small class="muted">${scope === 'recent' && list.length ? `${esc(list[list.length - 1].at)} 〜 ${esc(list[0].at)}` : ''}${mine.length ? `　使用：${esc(mine.join('・'))}` : ''}</small></p>`}
+      ${unknown.length ? `<div class="bm-unknown"><b>このアプリにまだいないキャラが ${unknown.length} 人います</b>
+        <p class="hint">まとめてキャラとして追加すると、そのキャラの戦績も表示されます。名前の表記が違うだけのキャラ（例：「E.本田」と「エドモンド本田」）は、下の一覧で個別に選んでください。</p>
+        <button type="button" class="btn ghost sm" data-bm="addall">${unknown.length}人をまとめてキャラとして追加</button>
+        <details ${unknown.length <= 4 ? 'open' : ''}><summary class="muted">個別に選ぶ</summary>
+        ${unknown.map(n => `<label class="bm-map"><span>${esc(n)} <small class="muted">${countOf(n)}戦</small></span>
           <select data-alias="${esc(n)}"><option value="">選択…</option>${chars.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}<option value="__new">＋「${esc(n)}」をキャラとして追加</option></select></label>`).join('')}
+        </details>
       </div>` : ''}
       ${rows.length ? `<h3 class="bm-h">キャラ別（勝率の低い順）</h3><div class="bm-table">${rows.map(({ c, s }) =>
         `<a class="bm-row" href="#/c/${c.id}"><span class="bm-name">${esc(c.name)}</span><span class="bm-bar"><i class="${rateClass(s)}" style="width:${s.rate}%"></i></span><span class="bm-num ${rateClass(s)}">${s.rate}%</span><span class="muted bm-wl">${s.w}勝${s.l}敗</span></a>`).join('')}</div>` : ''}
+      ${sums.length || list.length ? `<h3 class="bm-h">取り込んだデータ</h3><div class="bm-src">
+        ${sums.map(s => `<div class="bm-src-row"><span><b>${esc(s.act)}</b> ${esc(s.mode)}・${esc(s.myChar)}</span><span class="muted">${s.total.n}戦 ${wlOf(s.total.w, s.total.n).rate}%</span>
+          <button type="button" class="icon-btn" data-bm-del="${esc(s.key)}" aria-label="この集計を削除">✕</button></div>`).join('')}
+        ${list.length ? `<div class="bm-src-row"><span><b>直近の対戦</b> ${list.length}試合</span><span class="muted">${esc(list[list.length - 1].at.slice(0, 10))}〜</span>
+          <button type="button" class="icon-btn" data-bm="clear" aria-label="直近の対戦をすべて削除">✕</button></div>` : ''}
+      </div>` : ''}
       <h3 class="bm-h">戦績の取り込み方（PC）</h3>
       <ol class="bm-steps">
-        <li>下のボタンを、ブラウザの<b>ブックマークバーにドラッグ</b>して登録します（最初の1回だけ）。<br>
+        <li>下のボタンを、ブラウザの<b>ブックマークバーにドラッグ</b>して登録します（最初の1回だけ。以前登録した人も登録し直してください）。<br>
           <a class="btn ghost sm bm-let" href="${esc(bookmarkletHref())}" onclick="return false" title="ブックマークバーにドラッグしてください">⚔ FG Notesに取り込む</a></li>
-        <li>バックルズブートキャンプで自分の<b>対戦履歴</b>を開きます（ランクマッチだけ数えたいときは「ランクマッチ」タブ）。</li>
-        <li>登録したブックマークを押すと、そのページに表示されている対戦がこのアプリに送られます。<br>
-          2ページ目以降も、ページを開くたびに押してください。取り込み済みの対戦は二重に数えません。</li>
+        <li><b>Actごとの集計</b>：バックルの PROFILE →「PLAY」→「キャラクター別対戦数」を開き、Act・モード・使用キャラを選んでから押します。「累計」も取り込めます。</li>
+        <li><b>直近の対戦</b>：「BATTLE LOG」（対戦履歴）を開いて押します。2ページ目以降も、ページを開くたびに押してください。</li>
       </ol>
-      <p class="hint">対戦履歴には直近の対戦しか残らないので、数日おきに取り込むのがおすすめです。画面に表示されている内容だけを読み取ります。対戦相手のプレイヤー名は保存しません。</p>
+      <p class="hint">同じAct・モード・使用キャラの集計を取り込み直すと、新しい数字に置き換わります。対戦履歴の重複は二重に数えません。画面に表示されている内容だけを読み取り、対戦相手のプレイヤー名は保存しません。</p>
       <footer class="modal-foot">
-        ${list.length ? '<button type="button" class="btn ghost danger" data-bm="clear">戦績をすべて削除</button>' : ''}
         <span class="spacer"></span>
         <button type="button" class="btn primary" data-act="close">閉じる</button>
       </footer></div>`, root => {
       root.addEventListener('change', ev => {
+        if (ev.target.id === 'bmScope') {
+          ui.battleScope = { ...(ui.battleScope || {}), [g.id]: ev.target.value }; saveUi();
+          render(); openBattleManager(g); return;
+        }
         const s = ev.target.closest('select[data-alias]'); if (!s || !s.value) return;
         const name = s.dataset.alias;
         let id = s.value;
@@ -1780,26 +1903,39 @@
         save(); render(); openBattleManager(g);
       });
       root.addEventListener('click', ev => {
+        if (ev.target.closest('[data-bm="addall"]')) {
+          let order = Math.max(0, ...state.characters.filter(x => x.gameId === g.id).map(x => x.order || 0));
+          unknown.forEach(name => state.characters.push({ id: uid(), gameId: g.id, name, memo: '', image: '', tags: [], moves: [], order: ++order }));
+          save(); render(); openBattleManager(g); toast(`${unknown.length}人を追加しました`);
+          return;
+        }
+        const del = ev.target.closest('[data-bm-del]');
+        if (del) {
+          const s = state.actStats.find(x => x.key === del.dataset.bmDel);
+          if (!s || !confirm(`${s.act}（${s.mode}・${s.myChar}）の集計を削除しますか？\n（バックルからもう一度取り込めます）`)) return;
+          state.actStats = state.actStats.filter(x => x !== s);
+          save(); render(); openBattleManager(g); toast('集計を削除しました');
+          return;
+        }
         if (!ev.target.closest('[data-bm="clear"]')) return;
-        if (!confirm(`「${g.name}」の戦績 ${list.length} 件をすべて削除しますか？元に戻せません。\n（対戦履歴に残っている分は、もう一度取り込めます）`)) return;
+        if (!confirm(`「${g.name}」の直近の対戦 ${list.length} 件をすべて削除しますか？元に戻せません。\n（対戦履歴に残っている分は、もう一度取り込めます）`)) return;
         state.battles = state.battles.filter(b => b.gameId !== g.id);
-        save(); closeModal(); render(); toast('戦績を削除しました');
+        save(); render(); openBattleManager(g); toast('直近の対戦を削除しました');
       });
     });
   }
-  // キャラページ上部の戦績表示
+  // キャラページ上部の戦績表示（数字は選んだ集計範囲、●は直近の対戦）
   function charBattleHtml(c, g) {
     if (!g) return '';
+    const scope = scopeOf(g);
+    const s = statVs(g, c, scope);
     const list = battlesVs(g, c).sort(byNewest);
-    if (!list.length) return '';
-    const s = wl(list);
+    if (!s.n && !list.length) return '';
     const recent = list.slice(0, 10);
-    const mine = [...new Set(list.map(b => b.myChar))];
-    const per = mine.length > 1 ? mine.map(m => { const x = wl(list.filter(b => b.myChar === m)); return `${esc(m)} ${x.w}-${x.l}`; }).join('　') : '';
     return `<div class="char-battle" data-act="battles" title="押すと戦績の一覧を表示">
-      <span class="cb-main"><span class="muted">戦績</span> <b>${s.w}</b>勝 <b>${s.l}</b>敗 <b class="${rateClass(s)}">${s.rate}%</b></span>
-      <span class="cb-recent" title="直近${recent.length}戦（左が新しい）">${recent.map(b => `<i class="${b.win ? 'w' : 'l'}"></i>`).join('')}</span>
-      <span class="muted cb-sub">最終 ${esc(list[0].at)}${per ? `　${per}` : ''}</span>
+      <span class="cb-main"><span class="muted">戦績（${esc(scopeLabel(scope))}）</span> ${s.n ? `<b>${s.w}</b>勝 <b>${s.l}</b>敗 <b class="${rateClass(s)}">${s.rate}%</b>` : '<span class="muted">対戦なし</span>'}</span>
+      ${recent.length ? `<span class="cb-recent" title="直近${recent.length}戦（左が新しい）">${recent.map(b => `<i class="${b.win ? 'w' : 'l'}"></i>`).join('')}</span>
+      <span class="muted cb-sub">最終 ${esc(list[0].at)}</span>` : ''}
     </div>`;
   }
 
