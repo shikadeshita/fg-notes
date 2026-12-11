@@ -535,3 +535,38 @@ body.modal-open { overflow: hidden; }
   .entries > .empty { grid-column: 1 / -1; }
   .char-memo { max-width: 1100px; }
 }
+
+/* 戦績 */
+.r-good { color: #3fcf7a; }
+.r-bad { color: #ff6b6b; }
+.r-even { color: #f2c641; }
+.r-few { color: var(--muted); }
+.card-wl { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.card-wl b { font-size: 13px; }
+.char-battle {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0 0 14px; padding: 10px 14px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
+}
+.char-battle:hover { border-color: var(--muted); }
+.cb-main b { font-size: 17px; }
+.cb-recent { display: inline-flex; gap: 3px; }
+.cb-recent i { width: 10px; height: 10px; border-radius: 50%; background: #ff6b6b; }
+.cb-recent i.w { background: #3fcf7a; }
+.cb-sub { font-size: 12px; }
+.battle-mgr .bm-total { font-size: 15px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.battle-mgr .bm-total b { font-size: 20px; }
+.bm-h { font-size: 14px; color: var(--muted); margin: 18px 0 8px; }
+.bm-table { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
+.bm-row { display: grid; grid-template-columns: 7em 1fr 3.2em 5.5em; gap: 10px; align-items: center; text-decoration: none; color: var(--text); padding: 4px 6px; border-radius: 6px; }
+.bm-row:hover { background: var(--panel2); }
+.bm-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-bar { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
+.bm-bar i { display: block; height: 100%; background: currentColor; }
+.bm-num { text-align: right; font-weight: 700; }
+.bm-wl { font-size: 12px; text-align: right; }
+.bm-unknown { background: var(--panel2); border-radius: 10px; padding: 10px 12px; margin: 12px 0; }
+.bm-map { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 6px; }
+.bm-map select { max-width: 60%; }
+.bm-steps { padding-left: 20px; line-height: 1.8; }
+.bm-steps li { margin-bottom: 6px; }
+.bm-let { margin-top: 6px; display: inline-flex; cursor: grab; border-color: var(--combo); color: var(--combo); }

@@ -295,7 +295,9 @@
         // 締め分岐（共通ルートのあとに続く締めの候補）
         finishers: (Array.isArray(e.finishers) ? e.finishers : []).filter(x => x && typeof x === 'object')
           .map(x => ({ route: '', damage: '', meter: '', note: '', ...x, id: x.id || uid() }))
-      }))
+      })),
+      // 対戦の戦績（バックルの対戦履歴から取り込み）
+      battles: (Array.isArray(d.battles) ? d.battles : []).filter(b => b && b.key && b.gameId)
     };
   }
 
@@ -520,7 +522,8 @@
     const nChars = state.characters.filter(c => c.gameId === g.id).length;
     const nSys = state.entries.filter(e => e.charId === gameKey(g.id)).length;
     main.innerHTML = topbar(`<h1>${esc(g.name)}</h1>`,
-      `<button class="btn ghost sm" data-act="tag-manager">タグ管理</button>
+      `<button class="btn ghost sm" data-act="battles">戦績</button>
+       <button class="btn ghost sm" data-act="tag-manager">タグ管理</button>
        <button class="btn ghost sm" data-act="rename-game">ゲーム設定</button>
        <button class="btn ghost sm danger" data-act="delete-game">削除</button>`) +
       `<div class="content">
@@ -557,7 +560,9 @@
       <span class="card-info"><span class="cname">${esc(c.name)}</span>
       ${c.tags && c.tags.length ? `<span class="ctags">${c.tags.map(t => `<span>${esc(t)}</span>`).join('')}</span>` : ''}
       <span class="counts">${Object.entries(TYPES).map(([k, v]) =>
-        `<span class="c-${k}">${v} ${es.filter(e => e.type === k).length}</span>`).join('')}</span></span></a>`;
+        `<span class="c-${k}">${v} ${es.filter(e => e.type === k).length}</span>`).join('')}</span>
+      ${(() => { const g = gameById(c.gameId); const s = g ? wl(battlesVs(g, c)) : { n: 0 };
+        return s.n ? `<span class="card-wl" title="戦績"><b class="${rateClass(s)}">${s.rate}%</b> ${s.w}勝${s.l}敗</span>` : ''; })()}</span></a>`;
   }
 
   function renderGameBody(g) {
@@ -584,6 +589,15 @@
     let list;
     if (sort === 'name') {
       list = `<div class="char-grid">${shown.map(charCard).join('')}${addCard}</div>`;
+    } else if (sort === 'winrate') {
+      // 勝率の低い順（苦手な相手が先頭）。戦績のないキャラは最後に名前順
+      const st = new Map(shown.map(c => [c.id, wl(battlesVs(g, c))]));
+      const sorted = [...shown].sort((a, b) => {
+        const x = st.get(a.id), y = st.get(b.id);
+        if (!x.n !== !y.n) return x.n ? -1 : 1;
+        return (x.rate - y.rate) || (y.n - x.n) || a.name.localeCompare(b.name, 'ja');
+      });
+      list = `<div class="char-grid">${sorted.map(charCard).join('')}${addCard}</div>`;
     } else if (sort === 'manual') {
       list = `<div class="char-grid" id="charGrid">${[...shown].sort((a, b) => a.order - b.order).map(c => charCard(c, true)).join('')}${addCard}</div>`;
     } else {
@@ -610,6 +624,7 @@
             <option value="manual" ${sort === 'manual' ? 'selected' : ''}>手動（ドラッグで並べ替え）</option>
             <option value="tag-asc" ${sort === 'tag-asc' ? 'selected' : ''}>タグでまとめる（昇順）</option>
             <option value="tag-desc" ${sort === 'tag-desc' ? 'selected' : ''}>タグでまとめる（降順）</option>
+            <option value="winrate" ${sort === 'winrate' ? 'selected' : ''}>勝率の低い順（苦手順）</option>
           </select>
         </label>
       </div>
@@ -650,6 +665,7 @@
       `<div class="content">
         ${c.tags && c.tags.length ? `<div class="ctags big">${c.tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
         ${c.memo ? `<div class="char-memo">${fmt(c.memo)}</div>` : ''}
+        ${charBattleHtml(c, g)}
         <div class="tabs">${Object.entries(TYPES).map(([k, v]) =>
           `<a class="tab t-${k} ${k === tab ? 'active' : ''}" href="#/c/${c.id}/${k}">${v}<span class="badge">${all.filter(e => e.type === k).length}</span></a>`).join('')}
           <a class="tab t-moves ${tab === 'moves' ? 'active' : ''}" href="#/c/${c.id}/moves">技リスト<span class="badge">${c.moves.length}</span></a>
@@ -1049,6 +1065,7 @@
     state.games = state.games.filter(x => x.id !== g.id);
     state.characters = state.characters.filter(c => c.gameId !== g.id);
     state.entries = state.entries.filter(e => !ids.has(e.charId));
+    state.battles = state.battles.filter(b => b.gameId !== g.id);
     if (ui.lastGame === g.id) { ui.lastGame = null; saveUi(); }
     save(); location.hash = ''; render(); toast('削除しました');
   }
@@ -1563,6 +1580,11 @@
       const g = r.view === 'c' ? gameById((charById(r.id) || {}).gameId) : gameById(r.id);
       return g && openTagManager(g, r.view === 'c' || r.tab === SYS ? 'entry' : 'char');
     }
+    if (act === 'battles') {
+      const g = r.view === 'c' ? gameById((charById(r.id) || {}).gameId) : gameById(r.id);
+      if (g) { ui.battleGame = g.id; saveUi(); openBattleManager(g); }
+      return;
+    }
     if (act === 'rename-game') return openGameEditor(gameById(r.id));
     if (act === 'delete-game') return deleteGame(gameById(r.id));
     if (act === 'add-char') return openCharEditor(r.id, null);
@@ -1630,6 +1652,156 @@
       const s = $('#gameSearch') || $('#charSearch'); if (s) { e.preventDefault(); s.focus(); }
     }
   });
+
+  // ---------- 戦績（バックルズブートキャンプの対戦履歴から取り込み） ----------
+  // バックルの対戦履歴ページでブックマークレットを押すと、画面に表示中の対戦結果を読み取り、
+  // このアプリのタブに postMessage で送ってくる。通信の解析や自動巡回はしない（画面に見えている内容だけ）。
+  const BUCKLER_ORIGIN = 'https://www.streetfighter.com';
+  const normName = s => String(s || '').normalize('NFKC').replace(/[\s・.．·]/g, '').toLowerCase();
+  // 対戦履歴のキャラ名 → このアプリのキャラ（名前が同じか、「戦績」画面で対応づけたもの）
+  function battleCharId(g, name) {
+    const map = g.battleAlias || {};
+    if (map[name] && charById(map[name])) return map[name];
+    const n = normName(name);
+    const c = state.characters.find(x => x.gameId === g.id && normName(x.name) === n);
+    return c ? c.id : null;
+  }
+  const battlesOfGame = gid => state.battles.filter(b => b.gameId === gid);
+  const battlesVs = (g, c) => battlesOfGame(g.id).filter(b => battleCharId(g, b.oppChar) === c.id);
+  function wl(list) {
+    const w = list.filter(b => b.win).length, n = list.length;
+    return { w, l: n - w, n, rate: n ? Math.round((w / n) * 100) : 0 };
+  }
+  const rateClass = s => (s.n < 3 ? 'r-few' : s.rate >= 60 ? 'r-good' : s.rate <= 40 ? 'r-bad' : 'r-even');
+  const byNewest = (a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+
+  // ブックマークレット本体（バックルの対戦履歴ページで実行される）。// コメントは使わない（1行に詰めるため）
+  const BOOKMARKLET_SRC = `(()=>{
+    const APP=%APP%, ORIGIN=new URL(APP).origin;
+    const q=(r,s)=>r.querySelector('[class*="'+s+'"]'), txt=e=>e?e.textContent.trim():'';
+    const say=m=>{let d=document.getElementById('fgn-msg');if(!d){d=document.createElement('div');d.id='fgn-msg';d.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;background:#14161d;color:#fff;border:2px solid #3dc9e8;border-radius:10px;padding:12px 18px;font:bold 15px sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';document.body.appendChild(d);}d.textContent=m;clearTimeout(d._t);d._t=setTimeout(()=>d.remove(),6000);};
+    if(location.origin!=='${BUCKLER_ORIGIN}'||!/\\/battlelog/.test(location.pathname)){say('バックルズブートキャンプの「対戦履歴」のページで押してください');return;}
+    const nameEl=[...document.querySelectorAll('span[class*="status_name"]')].find(e=>!e.children.length), me=txt(nameEl);
+    const MODES=['すべて','ランクマッチ','カジュアルマッチ','ルームマッチ','バトルハブマッチ'];
+    const mode=[...document.querySelectorAll('[class*="battlelog_nav_active"]')].map(txt).find(t=>MODES.includes(t))||'';
+    const side=(row,n)=>{const box=q(row,'battle_data_player'+n),nm=row.querySelector('[class*="battle_data_name_p'+n+'"] [class*="battle_data_name__"]'),img=box&&box.querySelector('[class*="battle_data_character"] img[alt]');return{name:txt(nm),char:img?img.getAttribute('alt').trim():'',mr:txt(box&&q(box,'battle_data_lp')),win:!!(box&&/battle_data_win/.test(box.className))};};
+    const battles=[...document.querySelectorAll('[class*="battle_data_inner_log"]')].map(row=>{const a=side(row,1),b=side(row,2);const m1=a.name===me&&b.name!==me,m2=b.name===me&&a.name!==me;if(!me||!(m1||m2))return null;const s=m1?a:b,o=m1?b:a;return{at:txt(q(row,'battle_data_date')),win:s.win,myChar:s.char,myMr:s.mr,oppChar:o.char,oppMr:o.mr,mode};}).filter(x=>x&&x.at&&x.oppChar);
+    if(!battles.length){say('このページに読み取れる対戦がありませんでした');return;}
+    const w=window.open(APP+'#/import','fgnotes');
+    if(!w){say('ポップアップがブロックされました。このサイトのポップアップを許可してください');return;}
+    say(battles.length+'件を送信中…');
+    let n=0;const t=setInterval(()=>{if(++n>60){clearInterval(t);say('FG Notesから応答がありません。もう一度押してください');return;}try{w.postMessage({type:'fgnotes-battles',v:1,battles},ORIGIN);}catch(e){}},250);
+    const h=e=>{if(e.origin!==ORIGIN||!e.data||e.data.type!=='fgnotes-ack')return;clearInterval(t);removeEventListener('message',h);say('FG Notes：'+e.data.added+'件を追加（'+e.data.dup+'件は取り込み済み）');};
+    addEventListener('message',h);
+  })()`;
+  const bookmarkletHref = () => 'javascript:' + encodeURIComponent(
+    BOOKMARKLET_SRC.replace('%APP%', JSON.stringify(location.origin + location.pathname)).replace(/\n\s*/g, ''));
+
+  // 取り込む先のゲーム（前回と同じ → 名前がスト6らしいもの → 先頭）
+  function battleGame() {
+    return gameById(ui.battleGame) || state.games.find(g => /ストリートファイター|スト6|sf6|street ?fighter/i.test(g.name)) || state.games[0];
+  }
+  function importBattles(list) {
+    const g = battleGame();
+    if (!g) return { added: 0, dup: 0 };
+    const keys = new Set(state.battles.map(b => b.key));
+    const clip = (v, n) => String(v == null ? '' : v).slice(0, n);
+    let added = 0, dup = 0;
+    list.slice(0, 500).forEach(x => {
+      if (!x || typeof x !== 'object') return;
+      const b = {
+        at: clip(x.at, 20), win: x.win === true, myChar: clip(x.myChar, 40), myMr: clip(x.myMr, 20),
+        oppChar: clip(x.oppChar, 40), oppMr: clip(x.oppMr, 20), mode: clip(x.mode, 20)
+      };
+      if (!/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/.test(b.at) || !b.oppChar) return;
+      // 同じ試合の判定: 日時・キャラ・勝敗・両者のMR/LP がすべて同じ
+      b.key = [b.at, b.myChar, b.oppChar, b.win ? 1 : 0, b.myMr, b.oppMr].join('|');
+      if (keys.has(b.key)) { dup++; return; }
+      keys.add(b.key);
+      state.battles.push({ ...b, gameId: g.id, importedAt: Date.now() });
+      added++;
+    });
+    if (added) save();
+    return { added, dup, g };
+  }
+  addEventListener('message', e => {
+    if (e.origin !== BUCKLER_ORIGIN || !e.data || e.data.type !== 'fgnotes-battles' || !Array.isArray(e.data.battles)) return;
+    const r = importBattles(e.data.battles);
+    try { e.source.postMessage({ type: 'fgnotes-ack', added: r.added, dup: r.dup }, e.origin); } catch (err) { /* noop */ }
+    toast(`戦績を${r.added}件取り込みました${r.dup ? `（${r.dup}件は取り込み済み）` : ''}`);
+    const unknown = r.g ? [...new Set(battlesOfGame(r.g.id).map(b => b.oppChar))].filter(n => !battleCharId(r.g, n)) : [];
+    if (r.g && modal.hidden && (unknown.length || route().view !== 'g')) { go('#/g/' + r.g.id); if (unknown.length) openBattleManager(r.g); }
+    else render();
+  });
+
+  // 戦績の管理画面（ゲームごと）
+  function openBattleManager(g) {
+    const list = battlesOfGame(g.id).sort(byNewest);
+    const total = wl(list);
+    const names = [...new Set(list.map(b => b.oppChar))];
+    const unknown = names.filter(n => !battleCharId(g, n));
+    const chars = charsOf(g.id);
+    const rows = chars.map(c => ({ c, s: wl(battlesVs(g, c)) })).filter(x => x.s.n).sort((a, b) => a.s.rate - b.s.rate || b.s.n - a.s.n);
+    const mine = [...new Set(list.map(b => b.myChar))];
+    openModal(`<div class="editor battle-mgr">
+      <h2>戦績 <span class="muted">${esc(g.name)}</span></h2>
+      ${list.length ? `<p class="bm-total"><b>${total.n}</b>戦 <b class="r-good">${total.w}</b>勝 <b class="r-bad">${total.l}</b>敗　勝率 <b>${total.rate}%</b>
+        <small class="muted">${esc(list[list.length - 1].at)} 〜 ${esc(list[0].at)}${mine.length ? `　使用：${esc(mine.join('・'))}` : ''}</small></p>` : '<p class="muted">まだ戦績がありません。下の手順で取り込めます。</p>'}
+      ${unknown.length ? `<div class="bm-unknown"><b>キャラが見つからない名前があります</b>
+        <p class="hint">対戦履歴の名前と、このアプリのキャラ名が違う場合は、どのキャラか選んでください。</p>
+        ${unknown.map(n => `<label class="bm-map"><span>${esc(n)} <small class="muted">${list.filter(b => b.oppChar === n).length}戦</small></span>
+          <select data-alias="${esc(n)}"><option value="">選択…</option>${chars.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}<option value="__new">＋「${esc(n)}」をキャラとして追加</option></select></label>`).join('')}
+      </div>` : ''}
+      ${rows.length ? `<h3 class="bm-h">キャラ別（勝率の低い順）</h3><div class="bm-table">${rows.map(({ c, s }) =>
+        `<a class="bm-row" href="#/c/${c.id}"><span class="bm-name">${esc(c.name)}</span><span class="bm-bar"><i class="${rateClass(s)}" style="width:${s.rate}%"></i></span><span class="bm-num ${rateClass(s)}">${s.rate}%</span><span class="muted bm-wl">${s.w}勝${s.l}敗</span></a>`).join('')}</div>` : ''}
+      <h3 class="bm-h">戦績の取り込み方（PC）</h3>
+      <ol class="bm-steps">
+        <li>下のボタンを、ブラウザの<b>ブックマークバーにドラッグ</b>して登録します（最初の1回だけ）。<br>
+          <a class="btn ghost sm bm-let" href="${esc(bookmarkletHref())}" onclick="return false" title="ブックマークバーにドラッグしてください">⚔ FG Notesに取り込む</a></li>
+        <li>バックルズブートキャンプで自分の<b>対戦履歴</b>を開きます（ランクマッチだけ数えたいときは「ランクマッチ」タブ）。</li>
+        <li>登録したブックマークを押すと、そのページに表示されている対戦がこのアプリに送られます。<br>
+          2ページ目以降も、ページを開くたびに押してください。取り込み済みの対戦は二重に数えません。</li>
+      </ol>
+      <p class="hint">対戦履歴には直近の対戦しか残らないので、数日おきに取り込むのがおすすめです。画面に表示されている内容だけを読み取ります。対戦相手のプレイヤー名は保存しません。</p>
+      <footer class="modal-foot">
+        ${list.length ? '<button type="button" class="btn ghost danger" data-bm="clear">戦績をすべて削除</button>' : ''}
+        <span class="spacer"></span>
+        <button type="button" class="btn primary" data-act="close">閉じる</button>
+      </footer></div>`, root => {
+      root.addEventListener('change', ev => {
+        const s = ev.target.closest('select[data-alias]'); if (!s || !s.value) return;
+        const name = s.dataset.alias;
+        let id = s.value;
+        if (id === '__new') {
+          const c = { id: uid(), gameId: g.id, name, memo: '', image: '', tags: [], moves: [], order: Math.max(0, ...state.characters.filter(x => x.gameId === g.id).map(x => x.order || 0)) + 1 };
+          state.characters.push(c); id = c.id;
+        }
+        g.battleAlias = { ...(g.battleAlias || {}), [name]: id };
+        save(); render(); openBattleManager(g);
+      });
+      root.addEventListener('click', ev => {
+        if (!ev.target.closest('[data-bm="clear"]')) return;
+        if (!confirm(`「${g.name}」の戦績 ${list.length} 件をすべて削除しますか？元に戻せません。\n（対戦履歴に残っている分は、もう一度取り込めます）`)) return;
+        state.battles = state.battles.filter(b => b.gameId !== g.id);
+        save(); closeModal(); render(); toast('戦績を削除しました');
+      });
+    });
+  }
+  // キャラページ上部の戦績表示
+  function charBattleHtml(c, g) {
+    if (!g) return '';
+    const list = battlesVs(g, c).sort(byNewest);
+    if (!list.length) return '';
+    const s = wl(list);
+    const recent = list.slice(0, 10);
+    const mine = [...new Set(list.map(b => b.myChar))];
+    const per = mine.length > 1 ? mine.map(m => { const x = wl(list.filter(b => b.myChar === m)); return `${esc(m)} ${x.w}-${x.l}`; }).join('　') : '';
+    return `<div class="char-battle" data-act="battles" title="押すと戦績の一覧を表示">
+      <span class="cb-main"><span class="muted">戦績</span> <b>${s.w}</b>勝 <b>${s.l}</b>敗 <b class="${rateClass(s)}">${s.rate}%</b></span>
+      <span class="cb-recent" title="直近${recent.length}戦（左が新しい）">${recent.map(b => `<i class="${b.win ? 'w' : 'l'}"></i>`).join('')}</span>
+      <span class="muted cb-sub">最終 ${esc(list[0].at)}${per ? `　${per}` : ''}</span>
+    </div>`;
+  }
 
   // ---------- クラウド同期（Supabase） ----------
   // データ全体を1行（notes テーブル、ユーザーごと）に保存する。

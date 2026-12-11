@@ -1,6 +1,6 @@
 ﻿// オフラインでも起動できるように、アプリ本体をキャッシュする。
 // 更新時は CACHE の番号を上げる。
-const CACHE = 'fgnotes-v21';
+const CACHE = 'fgnotes-v22';
 const ASSETS = ['./', 'index.html', 'styles.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 // 新しい版を入れるときは、ブラウザに残っている古いファイルを使わずにサーバーから取り直す
